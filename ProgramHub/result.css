@@ -1,0 +1,15 @@
+.result-wrap {
+  margin-top: 24px;
+}
+
+.result-wrap .output-heading {
+  margin-bottom: 12px;
+}
+
+.result-wrap img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  background: #fff;
+}

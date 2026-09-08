@@ -1,0 +1,9 @@
+numpy
+scipy
+matplotlib
+osmnx
+geopandas
+shapely
+folium
+PyQt5
+pyqtgraph

@@ -176,5 +176,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print("Program Hub running at http://localhost:8000")
-    ThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+    host = os.environ.get("HOST", "0.0.0.0")
+    port = int(os.environ.get("PORT", "8000"))
+    print(f"Program Hub running at http://localhost:{port}")
+    print(f"LAN access: http://<your-machine-ip>:{port}")
+    ThreadingHTTPServer((host, port), Handler).serve_forever()

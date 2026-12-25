@@ -105,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             environment["PROGRAM_HUB_OUTPUT"] = str(artifact)
             environment["MPLBACKEND"] = "Agg"
             environment["PROGRAM_HUB_SCENARIO"] = scenario
-            environment["PROGRAM_HUB_GNSS"] = "1" if request_flag(payload, "gnss") else "0"
+            environment["PROGRAM_HUB_GNSS"] = "1" if request_flag(payload, "gnss", default=False) else "0"
             environment["PROGRAM_HUB_MATCHING"] = "1" if request_flag(payload, "matching") else "0"
             result = subprocess.run(
                 [PYTHON_EXECUTABLE, str(target)],

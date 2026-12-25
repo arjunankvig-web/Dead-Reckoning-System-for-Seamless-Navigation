@@ -1,6 +1,5 @@
 import json
 import os
-import shutil
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,17 +51,11 @@ def artifact_path(program_name):
 
 
 def collect_artifact(program_name):
-    destination = artifact_path(program_name)
-    candidates = [destination, PROGRAMS / f"{Path(program_name).stem}.png"]
-    candidates.extend(PROGRAMS.glob("*.png"))
-    candidates = [path for path in candidates if path.is_file()]
-    if not candidates:
-        return None
-    source = max(candidates, key=lambda path: path.stat().st_mtime)
-    destination.parent.mkdir(exist_ok=True)
-    if source.resolve() != destination.resolve():
-        shutil.copyfile(source, destination)
-    return f"/artifacts/{destination.name}"
+    """Return the URL of the plot this run produced, if it made one."""
+    artifact = artifact_path(program_name)
+    if artifact.is_file():
+        return f"/artifacts/{artifact.name}"
+    return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -105,12 +98,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             artifact = artifact_path(requested)
             artifact.parent.mkdir(exist_ok=True)
+            # Remove the last run's plot so it can't be mistaken for this one's.
+            artifact.unlink(missing_ok=True)
             environment = os.environ.copy()
             environment["PROGRAM_HUB_WEB"] = "1"
             environment["PROGRAM_HUB_OUTPUT"] = str(artifact)
             environment["MPLBACKEND"] = "Agg"
             environment["PROGRAM_HUB_SCENARIO"] = scenario
-            environment["PROGRAM_HUB_GNSS"] = "1" if request_flag(payload, "gnss") else "0"
+            environment["PROGRAM_HUB_GNSS"] = "1" if request_flag(payload, "gnss", default=False) else "0"
             environment["PROGRAM_HUB_MATCHING"] = "1" if request_flag(payload, "matching") else "0"
             result = subprocess.run(
                 [PYTHON_EXECUTABLE, str(target)],
@@ -138,7 +133,11 @@ class Handler(BaseHTTPRequestHandler):
                 "artifact": artifact_url,
             })
         except subprocess.TimeoutExpired as error:
-            output = (error.stdout or "")[-6000:]
+            # The captured output can be bytes here, even with text=True.
+            output = error.stdout or ""
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", errors="replace")
+            output = output[-6000:]
             self.send_json({"ok": False, "output": output + "\nProcess timed out after 120 seconds.", "code": -1})
 
     def serve_file(self, request_path):
@@ -179,5 +178,6 @@ if __name__ == "__main__":
     host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "8000"))
     print(f"Program Hub running at http://localhost:{port}")
-    print(f"LAN access: http://<your-machine-ip>:{port}")
+    if host == "0.0.0.0":
+        print(f"LAN access: http://<your-machine-ip>:{port}")
     ThreadingHTTPServer((host, port), Handler).serve_forever()

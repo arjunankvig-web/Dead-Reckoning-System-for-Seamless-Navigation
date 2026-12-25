@@ -29,6 +29,10 @@ button,select{font-family:var(--sans)}
 .panel,.metric-card{background:rgba(255,255,255,.78);border:1px solid var(--line);box-shadow:0 14px 36px rgba(55,143,185,.1);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}.panel-head h3{color:#17354b}.map-badge,.status-live,.chart-state{color:#1688bb}.status-item{border-color:#d8ebf5}.status-item strong{color:#17354b}.status-icon{color:#2b9bca}.status-dot{background:#bfd9e5}.status-dot.good{background:#42b9e9;box-shadow:0 0 0 4px #d9f3ff}.matrix{background:#f1faff;border-color:#c9e3f2}.matrix pre{color:#2e6f90}
 .metric-card small,.metric-card span{color:#6d8799}.metric-card strong{color:#1b7198}.metric-card.accent{border-color:#a9dcf1}.metric-card.lime{border-color:#9eddf4;background:#f0fbff}
 .chart-card{background:#f5fbff;border-color:#d1e9f5}.chart-card header{color:#4f819b}.console-panel pre{background:#f1faff;border-color:#c9e3f2;color:#27617f}.icon-button{color:#3988a8}
-.legend{color:#66899d}.outage-key i{background:#e9a66e}.legend-line.truth{background:#39aee5}.legend-line.matched{background:#69c9f4}
-.map-viewport{background:#eaf7fe;border-color:#b8dceb}.map-controls button{background:#ffffffdd;border-color:#b8dceb;color:#23627f}.map-controls button:hover{background:#69c9f4;border-color:#69c9f4;color:#07324a}.map-hint{background:#ffffffdd;border-color:#c1dfed;color:#6d8799}
+.legend{color:#66899d}.outage-key i{background:#e9a66e}/* Same colours as the traces on the map */
+.legend-line.truth{background:#59d6ce}.legend-line.dead{background:#f4a261}.legend-line.matched{background:#d7f25c}
+.map-viewport{background:#101a17;border-color:#b8dceb}.map-controls button{background:#ffffffdd;border-color:#b8dceb;color:#23627f}.map-controls button:hover{background:#69c9f4;border-color:#69c9f4;color:#07324a}.map-hint{background:#ffffffdd;border-color:#c1dfed;color:#6d8799}
+/* The zoom controls only work on the map, not on a result image */
+.map-viewport:has(.output-image) .map-controls,.map-viewport:has(.output-image) .map-hint{display:none}
+.hero-strip{padding:22px 28px}.panel-head{margin-bottom:14px}
 @media (max-width:900px){.sidebar{box-shadow:none}}

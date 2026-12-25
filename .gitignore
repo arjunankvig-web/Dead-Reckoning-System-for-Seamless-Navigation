@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+
+# Generated when programs run
+ProgramHub/artifacts/
+Programs/cache/

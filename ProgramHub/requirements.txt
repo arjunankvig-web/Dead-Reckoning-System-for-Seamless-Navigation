@@ -1,9 +1,10 @@
-numpy
+numpy>=2.0
 scipy
 matplotlib
 osmnx
 geopandas
 shapely
 folium
-PyQt5
+# 5.15.12 crashes when the window opens
+PyQt5==5.15.11
 pyqtgraph

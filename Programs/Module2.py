@@ -1,3 +1,4 @@
+# Outage map matching
 # ============================================================
 # M3 — GNSS OUTAGE + OSM MAP MATCHING
 # SIH DEMONSTRATION VERSION (OPTIMIZED)
@@ -40,9 +41,15 @@ np.random.seed(42)
 CENTER_LAT = 12.9756
 CENTER_LON = 77.6068
 GRAPH_RADIUS_M = 3000          # only pull a 3 km radius, not the whole city
-GRAPH_CACHE_FILE = "m3_osm_graph.graphml"
+GRAPH_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "m3_osm_graph.graphml")
+
+# Switches in ProgramHub. When run by itself, the module simulates an outage.
+GNSS_AVAILABLE = os.environ.get("PROGRAM_HUB_GNSS") == "1"
+MAP_MATCHING = os.environ.get("PROGRAM_HUB_MATCHING", "1") == "1"
 
 # Simulation parameters
+GNSS_WEIGHT = 0.1                          # how much one GNSS reading corrects the estimate
+OUTAGE_DRIFT_M = np.array([25.0, 18.0])    # east and north drift built up over an outage
 N = 420
 GNSS_OUTAGE_START = 150
 GNSS_OUTAGE_END = 290
@@ -116,37 +123,35 @@ def main():
     # 5. GNSS MEASUREMENTS
     # ------------------------------------------------------------
 
-    gnss_xy = truth_xy.copy()
-    gnss_noise = np.random.normal(0, 4, size=(N, 2))
-    gnss_xy += gnss_noise
-    gnss_xy[GNSS_OUTAGE_START:GNSS_OUTAGE_END] = np.nan
+    gnss_xy = truth_xy + np.random.normal(0, 4, size=(N, 2))
+    if not GNSS_AVAILABLE:
+        gnss_xy[GNSS_OUTAGE_START:GNSS_OUTAGE_END] = np.nan
+    has_gnss = ~np.isnan(gnss_xy[:, 0])
 
     # ------------------------------------------------------------
-    # 6. DEAD RECKONING SIMULATION
+    # 6. DEAD RECKONING, CORRECTED BY GNSS WHENEVER IT IS AVAILABLE
     # ------------------------------------------------------------
 
+    outage_length = GNSS_OUTAGE_END - GNSS_OUTAGE_START
     dr_xy = np.zeros_like(truth_xy)
     dr_xy[0] = truth_xy[0]
 
     for i in range(1, N):
         true_step = truth_xy[i] - truth_xy[i - 1]
         drift = np.random.normal(0, 1.8, 2)
+        if not has_gnss[i]:
+            # Sensors also drift steadily in one direction during an outage
+            drift = drift + OUTAGE_DRIFT_M / outage_length
         dr_xy[i] = dr_xy[i - 1] + true_step + drift
 
-    # ------------------------------------------------------------
-    # 7. SIMULATE REALISTIC GNSS OUTAGE DRIFT
-    # ------------------------------------------------------------
-
-    for i in range(GNSS_OUTAGE_START, GNSS_OUTAGE_END):
-        t = (i - GNSS_OUTAGE_START) / (GNSS_OUTAGE_END - GNSS_OUTAGE_START)
-        drift_vector = np.array([25 * t, 18 * t])
-        dr_xy[i] += drift_vector
+        if has_gnss[i]:
+            # A small correction each time smooths out the GNSS noise. After an
+            # outage, the same step pulls the estimate back into place.
+            dr_xy[i] = (1 - GNSS_WEIGHT) * dr_xy[i] + GNSS_WEIGHT * gnss_xy[i]
 
     # ------------------------------------------------------------
-    # 8. OSM MAP MATCHING (FAST — SPATIAL INDEX)
+    # 7. OSM MAP MATCHING (FAST — SPATIAL INDEX)
     # ------------------------------------------------------------
-
-    print("Running M3 map-matching engine...")
 
     road_geometries = list(edges_proj.geometry)
     tree = STRtree(road_geometries)
@@ -155,9 +160,10 @@ def main():
     # Shapely 1.x STRtree.nearest() returns the geometry itself.
     SHAPELY_V2 = shapely.__version__.startswith("2")
 
-    matched_xy = np.zeros_like(dr_xy)
+    matched_xy = dr_xy.copy()
 
-    for i, (x, y) in enumerate(dr_xy):
+    print("Running M3 map-matching engine..." if MAP_MATCHING else "Map matching is switched off.")
+    for i, (x, y) in enumerate(dr_xy if MAP_MATCHING else []):
         point = Point(x, y)
         result = tree.nearest(point)
 
@@ -169,24 +175,13 @@ def main():
         snapped = nearest_road.interpolate(nearest_road.project(point))
         matched_xy[i] = [snapped.x, snapped.y]
 
-    print("Map-matching complete.")
-
     # ------------------------------------------------------------
-    # 9. RECOVERY AFTER GNSS RETURNS
-    # ------------------------------------------------------------
-
-    for i in range(GNSS_OUTAGE_END, N):
-        alpha = min(1, (i - GNSS_OUTAGE_END) / 35)
-        matched_xy[i] = (1 - alpha) * matched_xy[i] + alpha * truth_xy[i]
-
-    # ------------------------------------------------------------
-    # 10. ERROR METRICS
+    # 8. ERROR METRICS
     # ------------------------------------------------------------
 
     dr_error = np.linalg.norm(dr_xy - truth_xy, axis=1)
     matched_error = np.linalg.norm(matched_xy - truth_xy, axis=1)
 
-    normal_dr_error = np.mean(dr_error[:GNSS_OUTAGE_START])
     outage_dr_error = np.mean(dr_error[GNSS_OUTAGE_START:GNSS_OUTAGE_END])
     outage_matched_error = np.mean(matched_error[GNSS_OUTAGE_START:GNSS_OUTAGE_END])
 
@@ -213,21 +208,20 @@ def main():
         payload = {
             "module": "Module3",
             "scenario": os.environ.get("PROGRAM_HUB_SCENARIO", "Stationary"),
-            "gnss_active": os.environ.get("PROGRAM_HUB_GNSS", "1") == "1",
-            "matching_active": os.environ.get("PROGRAM_HUB_MATCHING", "1") == "1",
+            "gnss_active": GNSS_AVAILABLE,
+            "matching_active": MAP_MATCHING,
             "geojson": {
                 "type": "FeatureCollection",
                 "features": [
                     line_feature(truth_xy, "Ground truth", "#59d6ce"),
                     line_feature(dr_xy, "Dead reckoning", "#f4a261"),
-                    line_feature(matched_xy, "Map matched", "#d7f25c"),
-                ],
+                ] + ([line_feature(matched_xy, "Map matched", "#d7f25c")] if MAP_MATCHING else []),
                 "roads": road_features,
             },
             "dr_error": dr_error.tolist(),
             "matched_error": matched_error.tolist(),
-            "outage_start": GNSS_OUTAGE_START,
-            "outage_end": GNSS_OUTAGE_END,
+            "outage_start": 0 if GNSS_AVAILABLE else GNSS_OUTAGE_START,
+            "outage_end": 0 if GNSS_AVAILABLE else GNSS_OUTAGE_END,
             "outage_dr_error": float(outage_dr_error),
             "matched_error_mean": float(outage_matched_error),
             "improvement": float(improvement),
@@ -236,17 +230,17 @@ def main():
         return
 
     # ------------------------------------------------------------
-    # 11. SIH-STYLE DASHBOARD
+    # 9. SIH-STYLE DASHBOARD
     # ------------------------------------------------------------
 
     fig = plt.figure(figsize=(18, 10))
-    gs = fig.add_gridspec(2, 2, height_ratios=[3.5, 1], hspace=0.25, wspace=0.15)
+    gs = fig.add_gridspec(2, 2, height_ratios=[2.5, 1], width_ratios=[3, 1], hspace=0.25, wspace=0.05)
 
     # ============================================================
     # MAP
     # ============================================================
 
-    ax = fig.add_subplot(gs[0, :])
+    ax = fig.add_subplot(gs[0, 0])
 
     for geom in edges_proj.geometry:
         if geom.geom_type == "LineString":
@@ -257,8 +251,7 @@ def main():
     ax.plot(dr_xy[:, 0], dr_xy[:, 1], linestyle="--", linewidth=2, label="DEAD RECKONING")
     ax.plot(matched_xy[:, 0], matched_xy[:, 1], linewidth=3, label="M3 MAP-MATCHED")
 
-    valid = ~np.isnan(gnss_xy[:, 0])
-    ax.scatter(gnss_xy[valid, 0], gnss_xy[valid, 1], s=8, alpha=0.5, label="GNSS")
+    ax.scatter(gnss_xy[has_gnss, 0], gnss_xy[has_gnss, 1], s=8, alpha=0.5, label="GNSS")
 
     ax.scatter(
         truth_xy[GNSS_OUTAGE_START, 0], truth_xy[GNSS_OUTAGE_START, 1],
@@ -275,7 +268,11 @@ def main():
     ax.set_ylabel("Northings (m)")
     ax.legend(loc="upper right", frameon=True)
     ax.grid(alpha=0.15)
-    ax.set_aspect("equal")
+    ax.set_aspect("equal", adjustable="datalim")
+    # Show the corridor rather than the whole city
+    ax.set_xlim(truth_xy[:, 0].min() - 100, truth_xy[:, 0].max() + 100)
+    ax.set_ylim(truth_xy[:, 1].min() - 100, truth_xy[:, 1].max() + 100)
+    ax.ticklabel_format(useOffset=False, style="plain")
 
     # ============================================================
     # ERROR GRAPH
@@ -295,7 +292,7 @@ def main():
     # M3 STATUS PANEL
     # ============================================================
 
-    ax3 = fig.add_subplot(gs[1, 1])
+    ax3 = fig.add_subplot(gs[:, 1])
     ax3.axis("off")
 
     status_text = f"""
@@ -347,13 +344,13 @@ POSITION RE-SYNC
         family="monospace"
     )
 
-    plt.tight_layout()
-    plt.savefig("m3_dashboard.png", dpi=150)
-    print("\nDashboard saved to 'm3_dashboard.png'")
+    dashboard = os.path.join(os.path.dirname(os.path.abspath(__file__)), "m3_dashboard.png")
+    plt.savefig(dashboard, dpi=100, bbox_inches="tight")
+    print(f"\nDashboard saved to '{dashboard}'")
     plt.show()
 
     # ------------------------------------------------------------
-    # 12. FINAL SIH RESULT
+    # 10. FINAL SIH RESULT
     # ------------------------------------------------------------
 
     print("\n============================================================")

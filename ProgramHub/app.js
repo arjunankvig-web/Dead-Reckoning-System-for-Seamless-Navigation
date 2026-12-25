@@ -1,4 +1,4 @@
-const state = { programs: [], selected: null, scenario: 'Stationary', gnss: true, matching: true, data: null, mapView: { scale: 1, x: 0, y: 0 } };
+const state = { programs: [], selected: null, scenario: 'Stationary', gnss: false, matching: true, data: null, mapView: { scale: 1, x: 0, y: 0 } };
 const $ = (selector) => document.querySelector(selector);
 const chartNames = ['Accel X', 'Accel Y', 'Accel Z', 'Gyro X', 'Gyro Y', 'Gyro Z'];
 const chartColors = ['#ff7168', '#59d6ce', '#d7f25c', '#f4a261', '#b58cff', '#70b8ff'];
@@ -95,40 +95,73 @@ function setupMapInteraction() {
   viewport.dataset.ready = 'true';
   let dragging = false; let startX = 0; let startY = 0;
   const applyView = () => { $('#map-traces')?.setAttribute('transform', `translate(${state.mapView.x} ${state.mapView.y}) scale(${state.mapView.scale})`); };
-  $('#map-zoom-in').addEventListener('click', () => { state.mapView.scale = Math.min(5, state.mapView.scale * 1.25); applyView(); });
-  $('#map-zoom-out').addEventListener('click', () => { state.mapView.scale = Math.max(0.55, state.mapView.scale / 1.25); applyView(); });
+  // Zoom around the middle of the map (500, 240), so it stays in view
+  const zoomBy = (factor) => {
+    const scale = Math.min(5, Math.max(0.55, state.mapView.scale * factor));
+    const ratio = scale / state.mapView.scale;
+    state.mapView = { scale, x: 500 - (500 - state.mapView.x) * ratio, y: 240 - (240 - state.mapView.y) * ratio };
+    applyView();
+  };
+  $('#map-zoom-in').addEventListener('click', () => zoomBy(1.25));
+  $('#map-zoom-out').addEventListener('click', () => zoomBy(1 / 1.25));
   $('#map-zoom-reset').addEventListener('click', () => { state.mapView = { scale: 1, x: 0, y: 0 }; applyView(); });
-  viewport.addEventListener('wheel', (event) => { event.preventDefault(); state.mapView.scale = Math.min(5, Math.max(0.55, state.mapView.scale * (event.deltaY < 0 ? 1.12 : 0.9))); applyView(); }, { passive: false });
-  viewport.addEventListener('pointerdown', (event) => { dragging = true; startX = event.clientX; startY = event.clientY; viewport.setPointerCapture(event.pointerId); });
-  viewport.addEventListener('pointermove', (event) => { if (!dragging) return; state.mapView.x += (event.clientX - startX) * 1.4; state.mapView.y += (event.clientY - startY) * 1.4; startX = event.clientX; startY = event.clientY; applyView(); });
+  viewport.addEventListener('wheel', (event) => { event.preventDefault(); zoomBy(event.deltaY < 0 ? 1.12 : 0.9); }, { passive: false });
+  // Capturing the pointer on a button would stop its click from firing
+  viewport.addEventListener('pointerdown', (event) => { if (event.target.closest('button')) return; dragging = true; startX = event.clientX; startY = event.clientY; viewport.setPointerCapture(event.pointerId); });
+  viewport.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    const unitsPerPixel = 1 / $('#map-svg').getScreenCTM().a;
+    state.mapView.x += (event.clientX - startX) * unitsPerPixel; state.mapView.y += (event.clientY - startY) * unitsPerPixel;
+    startX = event.clientX; startY = event.clientY; applyView();
+  });
   viewport.addEventListener('pointerup', () => { dragging = false; });
 }
 
-function drawMap(data) {
+function showMapMessage(message) {
+  $('#map-viewport .output-image')?.remove();
   const svg = $('#map-svg');
-  const features = data.geojson?.features || [];
+  svg.style.display = '';
+  svg.innerHTML = `<text x="500" y="240" fill="#a6b8ae" font-size="18" text-anchor="middle">${escapeHtml(message)}</text>`;
+}
+
+function drawMap(data) {
+  const source = data.geojson?.features || [];
   const roads = data.geojson?.roads || [];
-  const fallback = data.samples ? ['truth', 'dead', 'matched'].map((name, seriesIndex) => ({ properties: { name, color: ['#59d6ce', '#f4a261', '#d7f25c'][seriesIndex] }, geometry: { coordinates: data.samples.map((_, index) => [index, Math.sin(index / 16) * 54 + seriesIndex * 8]) } })) : [];
-  const source = features.length ? features : fallback;
   const coordinates = source.flatMap((feature) => feature.geometry.coordinates);
-  if (!coordinates.length) return;
+  if (!coordinates.length) { showMapMessage('This module does not estimate position. Run Module3 to see the map.'); return; }
+  showMapMessage('');
   const xs = coordinates.map((point) => point[0]); const ys = coordinates.map((point) => point[1]);
   const minX = Math.min(...xs); const maxX = Math.max(...xs); const minY = Math.min(...ys); const maxY = Math.max(...ys);
-  const project = (point) => `${45 + ((point[0] - minX) / Math.max(1, maxX - minX)) * 910},${435 - ((point[1] - minY) / Math.max(1, maxY - minY)) * 390}`;
+  // The same scale in both directions, so the map is not stretched
+  const scale = Math.min(910 / Math.max(1, maxX - minX), 390 / Math.max(1, maxY - minY));
+  const project = ([x, y]) => `${500 + (x - (minX + maxX) / 2) * scale},${240 - (y - (minY + maxY) / 2) * scale}`;
   const roadMarkup = roads.map((feature) => `<polyline points="${feature.geometry.coordinates.map(project).join(' ')}" fill="none" stroke="#52655d" stroke-opacity=".62" stroke-width="2" stroke-linecap="round"/>`).join('');
   const traceMarkup = source.map((feature) => `<polyline points="${feature.geometry.coordinates.map(project).join(' ')}" fill="none" stroke="${feature.properties.color}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" ${feature.properties.name === 'Dead reckoning' ? 'stroke-dasharray="12 9"' : ''}/>`).join('');
-  svg.innerHTML = `<rect width="1000" height="480" fill="#101a17"/><g id="map-traces"><g class="road-network">${roadMarkup}</g>${traceMarkup}</g><text x="30" y="456" fill="#a6b8ae" font-size="12" font-family="DM Mono, monospace">OSM ROAD NETWORK / MAP-MATCHED CORRIDOR</text>`;
+  $('#map-svg').innerHTML = `<g id="map-traces"><g class="road-network">${roadMarkup}</g>${traceMarkup}</g><text x="30" y="456" fill="#a6b8ae" font-size="12" font-family="DM Mono, monospace">OSM ROAD NETWORK / OUTAGE CORRIDOR</text>`;
   state.mapView = { scale: 1, x: 0, y: 0 }; setupMapInteraction();
 }
 
 function drawErrorChart(data) {
   const canvas = $('#error-chart'); const context = canvas.getContext('2d'); const width = canvas.width; const height = canvas.height;
-  const dr = data.dr_error || []; const matched = data.matched_error || []; const all = [...dr, ...matched]; if (!all.length) return;
-  const max = Math.max(...all, 1); const left = 42; const right = 18; const top = 18; const bottom = 28; const x = (index) => left + (index / Math.max(1, all.length - 1)) * (width - left - right); const y = (value) => height - bottom - (value / max) * (height - top - bottom);
+  const dr = data.dr_error || []; const matched = data.matching_active ? data.matched_error || [] : [];
+  if (!dr.length) return;
+  const max = Math.max(...dr, ...matched, 1); const left = 52; const right = 18; const top = 18; const bottom = 28;
+  const x = (index) => left + (index / Math.max(1, dr.length - 1)) * (width - left - right);
+  const y = (value) => height - bottom - (value / max) * (height - top - bottom);
   context.clearRect(0, 0, width, height); context.fillStyle = '#0f1816'; context.fillRect(0, 0, width, height);
-  const outageStart = x(data.outage_start || 0); const outageEnd = x(data.outage_end || 0); context.fillStyle = '#f4a26122'; context.fillRect(outageStart, top, outageEnd - outageStart, height - top - bottom); context.fillStyle = '#f4a261'; context.font = '12px DM Mono'; context.fillText('GNSS OUTAGE', outageStart + 8, top + 16);
-  context.strokeStyle = '#59d6ce'; context.lineWidth = 2; context.beginPath(); dr.forEach((value, index) => index ? context.lineTo(x(index), y(value)) : context.moveTo(x(index), y(value))); context.stroke();
-  context.strokeStyle = '#d7f25c'; context.setLineDash([7, 5]); context.beginPath(); matched.forEach((value, index) => index ? context.lineTo(x(index), y(value)) : context.moveTo(x(index), y(value))); context.stroke(); context.setLineDash([]);
+  context.font = '12px DM Mono, monospace';
+  if (data.outage_end > data.outage_start) {
+    const start = x(data.outage_start); context.fillStyle = '#f4a26122'; context.fillRect(start, top, x(data.outage_end) - start, height - top - bottom);
+    context.fillStyle = '#f4a261'; context.fillText('GNSS OUTAGE', start + 8, top + 16);
+  }
+  context.fillStyle = '#a6b8ae'; context.fillText(`${max.toFixed(0)} m`, 8, top + 8); context.fillText('0 m', 8, height - bottom);
+  const line = (series, color, dash) => {
+    context.strokeStyle = color; context.lineWidth = 2; context.setLineDash(dash); context.beginPath();
+    series.forEach((value, index) => index ? context.lineTo(x(index), y(value)) : context.moveTo(x(index), y(value)));
+    context.stroke(); context.setLineDash([]);
+  };
+  // Same colours and dashes as the map
+  line(dr, '#f4a261', [7, 5]); line(matched, '#d7f25c', []);
 }
 
 function updateModule3(data) {
@@ -139,14 +172,14 @@ function updateModule3(data) {
   $('#slip-status').textContent = 'N/A';
   $('#scenario-label').textContent = data.scenario;
   $('#sample-count').textContent = String(data.dr_error.length).padStart(3, '0');
-  $('#sim-time').textContent = `${((data.outage_end - data.outage_start) / 10).toFixed(1)} s`;
+  $('#sim-time').textContent = `${(data.dr_error.length / 10).toFixed(1)} s`;
   $('#dr-error').textContent = `${data.outage_dr_error.toFixed(2)} m`;
   $('#matched-error').textContent = `${data.matched_error_mean.toFixed(2)} m`;
   $('#improvement').textContent = `${data.improvement.toFixed(1)}%`;
   $('#outage-window').textContent = data.outage_end - data.outage_start;
   $('#gnss-status').textContent = data.gnss_active ? 'AVAILABLE' : 'OUTAGE SIMULATED';
   $('#gnss-dot').classList.toggle('good', data.gnss_active);
-  $('#console').textContent = `M3 GNSS OUTAGE + OSM MAP MATCHING\n\nGNSS outage: samples ${data.outage_start} → ${data.outage_end}\nDead-reckoning error : ${data.outage_dr_error.toFixed(2)} m\nMap-matched error    : ${data.matched_error_mean.toFixed(2)} m\nError reduction      : ${data.improvement.toFixed(1)}%\n\nGround truth → dead reckoning → OSM map matching → recovery`;
+  $('#console').textContent = `M3 GNSS OUTAGE + OSM MAP MATCHING\n\nGNSS outage: ${data.gnss_active ? 'none' : `samples ${data.outage_start} → ${data.outage_end}`}\nDead-reckoning error : ${data.outage_dr_error.toFixed(2)} m\nMap-matched error    : ${data.matched_error_mean.toFixed(2)} m\nError reduction      : ${data.improvement.toFixed(1)}%\n\nGNSS + dead reckoning${data.matching_active ? ' → OSM map matching' : ''}`;
 }
 
 function updateStatus(data) {
@@ -169,8 +202,20 @@ function updateConsole(data) {
   $('#console').textContent = `[${new Date().toLocaleTimeString()}] Scenario: ${data.scenario}\n  ACC VEHICLE : X=${last.acc[0].toFixed(2)}  Y=${last.acc[1].toFixed(2)}  Z=${last.acc[2].toFixed(2)} m/s²\n  GYRO VEHICLE: X=${last.gyro[0].toFixed(3)} Y=${last.gyro[1].toFixed(3)} Z=${last.gyro[2].toFixed(3)} rad/s\n  SPEED       : ${last.speed.toFixed(1)} km/h\n\nTRANSFORMATION MATRIX R_p2v:\n${matrix}\n\nGNSS ${state.gnss ? 'AVAILABLE' : 'OUTAGE'}  /  MAP MATCHING ${state.matching ? 'ACTIVE' : 'BYPASSED'}`;
 }
 
+// Clear the last run, so its values are never shown next to a new result
+function clearResults() {
+  ['#dr-error', '#matched-error', '#improvement', '#outage-window', '#sample-count', '#sim-time', '#matrix-value'].forEach((id) => { $(id).textContent = '--'; });
+  ['#calibration-status', '#alignment-status', '#slip-status', '#gnss-status', '#matrix-state'].forEach((id) => { $(id).textContent = 'N/A'; });
+  document.querySelectorAll('.status-dot').forEach((dot) => dot.classList.remove('good'));
+  chartNames.forEach((_, index) => { drawLine($(`#chart-${index}`), [], ''); $(`#chart-value-${index}`).textContent = '--'; });
+  $('#chart-state').textContent = 'NO SENSOR DATA';
+  const errorChart = $('#error-chart'); errorChart.getContext('2d').clearRect(0, 0, errorChart.width, errorChart.height);
+  showMapMessage('');
+}
+
 async function runSimulation() {
   if (!state.selected) return;
+  clearResults();
   const button = $('#run'); button.disabled = true; button.textContent = 'Running...'; $('#run-message').textContent = 'Streaming telemetry from Python engine...';
   try {
     const response = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ program: state.selected.file || 'Module1.py', scenario: state.scenario, gnss: state.gnss, matching: state.matching }) });
@@ -184,7 +229,7 @@ async function runSimulation() {
       state.data = result.data; updateStatus(result.data); drawSensorCharts(result.data); drawMap(result.data); updateConsole(result.data); $('#run-message').textContent = 'Live telemetry stream complete. Controls remain active.';
     } else if (result.artifact) {
       const image = new Image();
-      image.onload = () => { const viewport = $('#map-viewport'); viewport.querySelector('.output-image')?.remove(); image.className = 'output-image'; viewport.appendChild(image); };
+      image.onload = () => { const viewport = $('#map-viewport'); $('#map-svg').style.display = 'none'; image.className = 'output-image'; viewport.appendChild(image); };
       image.src = `${result.artifact}?t=${Date.now()}`;
       $('#run-message').textContent = `${state.selected.name} dashboard rendered from the Python engine.`;
       $('#console').textContent = result.output || `${state.selected.name} processing complete.`;
@@ -195,7 +240,7 @@ async function runSimulation() {
   } catch (error) { $('#run-message').textContent = `Runtime error: ${error.message}`; } finally { button.disabled = false; button.innerHTML = 'Run simulation <span>↗</span>'; }
 }
 
-function toggle(button, key) { state[key] = !state[key]; button.classList.toggle('on', state[key]); button.setAttribute('aria-pressed', state[key]); if (state.data) drawMap(state.data); if (key === 'gnss' && state.data) updateStatus(state.data); }
+function toggle(button, key) { state[key] = !state[key]; button.classList.toggle('on', state[key]); button.setAttribute('aria-pressed', state[key]); $('#run-message').textContent = 'Setting changed. Run the simulation to apply it.'; }
 
 async function init() {
   setupCharts();

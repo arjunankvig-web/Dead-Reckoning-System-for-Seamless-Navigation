@@ -1,3 +1,4 @@
+# Phone sensor calibration
 import sys
 import time
 import csv
@@ -40,6 +41,13 @@ class SensorGenerator:
 
         # Dynamic state
         self.v_x = 0.0 # Vehicle forward speed (m/s)
+        self.pulse_history = [0.0, 0.0]
+        self.last_drop_bucket = 0
+
+    def reset(self):
+        self.t = 0.0
+        self.v_x = 0.0
+        self.slip_offset = np.array([0.0, 0.0, 0.0])
         self.pulse_history = [0.0, 0.0]
         self.last_drop_bucket = 0
 
@@ -219,8 +227,7 @@ class Module1Engine:
         self.slip_detected = False
         self.acc_lpf = np.array([0.0, 0.0, 0.0])
         self.R_p2v = np.eye(3)
-        self.pulse_history = [0.0, 0.0]
-        self.last_drop_bucket = 0
+        self.last_stable_acc = np.array([0.0, 0.0, 9.81])
 
 
 # ==========================================
@@ -300,7 +307,7 @@ class GraphWindow(QMainWindow):
 class DashboardWindow(QMainWindow):
     """
     UI Window 2: Dashboard controls, disturbance monitor, terminal logging with
-    $3 \times 3$ Transformation Matrix output, and CSV exporter.
+    3x3 Transformation Matrix output, and CSV exporter.
     """
     def __init__(self, generator, engine, graph_win):
         super().__init__()
@@ -456,7 +463,7 @@ class DashboardWindow(QMainWindow):
 
     def reset_system(self):
         self.engine.reset()
-        self.gen.slip_offset = np.array([0.0, 0.0, 0.0])
+        self.gen.reset()
         self.current_scenario = "Stationary"
         self.lbl_scen.setText("Stationary")
         self.lbl_calib.setText("NOT CALIBRATED")
@@ -597,7 +604,14 @@ def web_main():
     engine = Module1Engine()
     samples = []
 
-    for _ in range(220):
+    # The engine can only calibrate while the vehicle is still, so start with a
+    # stationary phase. Without it, moving scenarios never calibrate or align.
+    for _ in range(75):
+        acc, gyro, _, _ = generator.generate_step("Stationary")
+        engine.process(acc, gyro, gnss_active)
+
+    # Long enough to include the first phone drop, 5 seconds in.
+    for _ in range(300):
         acc, gyro, speed, timestamp = generator.generate_step(scenario)
         result = engine.process(acc, gyro, gnss_active)
         samples.append({

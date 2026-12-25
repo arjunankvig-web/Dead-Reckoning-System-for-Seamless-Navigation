@@ -1,3 +1,4 @@
+# Speed dead reckoning
 
 """
 SIH GNSS-DENIED SMARTPHONE DEAD-RECKONING PIPELINE
@@ -34,6 +35,7 @@ Important:
 import numpy as np
 import matplotlib.pyplot as plt
 import os
+import shutil
 
 from scipy.signal import butter, filtfilt
 from collections import deque
@@ -45,7 +47,7 @@ np.random.seed(42)
 # 0. OUTPUT DIRECTORY
 # ==============================================================
 
-OUT = r"D:\Personel\sih\plots"
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plots")
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -1183,7 +1185,8 @@ class Light1DCNN:
 
         self.backward(
             cache,
-            2 * err / len(y)
+            # backward() already averages over the batch
+            2 * err
         )
 
         return loss
@@ -2345,6 +2348,14 @@ print(
 )
 
 print()
+
+# When started from ProgramHub, hand it the final plot to display.
+hub_output = os.environ.get("PROGRAM_HUB_OUTPUT")
+if hub_output:
+    shutil.copyfile(
+        os.path.join(OUT, "fig9_final_cnn_correction.png"),
+        hub_output
+    )
 
 print(
     f"Plots saved to: {OUT}"

@@ -40,7 +40,7 @@ np.random.seed(42)
 CENTER_LAT = 12.9756
 CENTER_LON = 77.6068
 GRAPH_RADIUS_M = 3000          # only pull a 3 km radius, not the whole city
-GRAPH_CACHE_FILE = "m3_osm_graph.graphml"
+GRAPH_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "m3_osm_graph.graphml")
 
 # Simulation parameters
 N = 420
@@ -177,7 +177,8 @@ def main():
 
     for i in range(GNSS_OUTAGE_END, N):
         alpha = min(1, (i - GNSS_OUTAGE_END) / 35)
-        matched_xy[i] = (1 - alpha) * matched_xy[i] + alpha * truth_xy[i]
+        # Use the GNSS reading: ground truth is only for measuring error.
+        matched_xy[i] = (1 - alpha) * matched_xy[i] + alpha * gnss_xy[i]
 
     # ------------------------------------------------------------
     # 10. ERROR METRICS
